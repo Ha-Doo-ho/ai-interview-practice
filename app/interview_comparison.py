@@ -2,6 +2,48 @@
 
 CRITERION_IDS = ('role', 'problem', 'information', 'action', 'reason', 'result', 'learning')
 
+ANSWER_WRITING_BASIS = {
+    'source': '대학 과목 취업성공전략 수업 메모 「면접은 스피드와 결론」',
+    'principle': '본인이 한 일을 구체적으로 설명하고 그 행동으로 얻은 성과를 확인 가능한 근거와 함께 제시한다.',
+}
+RESULT_WRITING_ADVICE = (
+    '실제 기록이 있다면 전후 건수, 걸린 시간 또는 비율을 비교해 보세요. '
+    '수치로 남긴 기록이 없다면 실제로 확인한 변화를 설명해 보세요.'
+)
+
+GAP_WRITING_ADVICE = {
+    'baseline-b01': {
+        'information': '결정 전에 누구에게 어떤 자료를 요청했는지 적어 보세요.',
+        'action': '확인한 정보 때문에 결정의 어느 부분을 바꿨는지 적어 보세요.',
+    },
+    'baseline-b02': {
+        'reason': '실제로 고려한 대안과 어떤 제약을 우선해 배분했는지 함께 적어 보세요.',
+        'action': '개인 과제와 팀 과제에 시간이나 자원을 어떻게 나눴는지 적어 보세요.',
+    },
+    'baseline-b03': {
+        'information': '새 공지나 자료로 어떤 조건이 달라졌는지 한 문장으로 적어 보세요.',
+        'reason': '달라진 조건 때문에 처음 선택을 유지하거나 바꾼 이유를 연결해 적어 보세요.',
+        'action': '처음 정한 방식과 실제로 적용한 방식을 나란히 설명해 보세요.',
+    },
+    'wm-experience-0': {
+        'problem': '처음 요청과 나중에 달라진 조건을 구분해 적어 보세요.',
+        'action': '바뀐 조건을 어느 문서나 일정에 어떻게 반영했는지 적어 보세요.',
+    },
+    'wm-experience-3': {
+        'problem': '혼동했거나 실제로 확인한 요청 항목을 예로 들어 적어 보세요.',
+        'action': '어떤 요청을 어떤 자료나 담당자의 답변과 대조했는지 적어 보세요.',
+    },
+    'spatial-work-experience-0': {
+        'problem': '실제 배치에서 영향을 준 공간 조건을 적어 보세요.',
+        'reason': '통로 폭이나 출입구 위치처럼 실제로 고려한 조건과 그 자리를 고른 이유를 연결해 적어 보세요.',
+        'action': '설치 위치를 표시하거나 물품을 옮긴 순서 등 실제로 한 일을 적어 보세요.',
+    },
+    'repeated-work-experience-v2-0': {
+        'information': '앞선 두 결과가 어떻게 달랐는지 적어 보세요. ' + RESULT_WRITING_ADVICE,
+        'reason': '앞선 결과 중 어떤 차이를 보고 다음 방식을 유지하거나 바꿨는지 적어 보세요.',
+    },
+}
+
 MATERIALS = {
     'baseline-b01': {
         'criteria': {
@@ -100,7 +142,7 @@ MATERIALS = {
             'result': '다음 업무에서 확인한 결과가 있을 경우 그 내용',
         },
         'optional_criteria': {
-            'result': '다음 업무의 결과까지 확인했다면, 그 결과를 덧붙여 보세요. 선택한 방식이 실제로 어떻게 작동했는지 더 잘 드러납니다.',
+            'result': '다음 업무의 결과까지 확인했다면, 그 결과를 덧붙여 보세요. ' + RESULT_WRITING_ADVICE,
         },
         'example_basis': '가상 연습 답안',
         'reference_answer': (

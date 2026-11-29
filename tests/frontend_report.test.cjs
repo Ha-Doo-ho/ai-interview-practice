@@ -37,15 +37,25 @@ class Element {
 const criteria=['situation','role','other_information','action','reasoning','result','learning'];
 const answerText='앞🙂행동 뒤 <script>globalThis.pwned=true</script>';
 
-test('survey nonresponse reasons remain visible without an agreement position',async()=>{
+test('current and finalized reports show readable survey answers without internal metadata',async()=>{
   const run=runWithReport();
-  run.interview_report.surveys=['no_experience','unsure'].map((reason,i)=>({
-    item_id:'new-'+i,item_version:'1.0.0',record_id:'nonresponse-'+i,record_version:'1.0.0',source_version:'1.0.0',status:'skipped',
-    data:{definition_snapshot:{type:'ordinal_6'},prompt_snapshot:'업무 행동',nonresponse_reason:reason,
-      nonresponse_label_snapshot:i===0?'해당 경험 없음':'판단하기 어려움'}}));
-  const env=await setup({run});
-  assert.match(env.roots['report-content'].textContent,/해당 경험 없음/);
-  assert.match(env.roots['report-content'].textContent,/판단하기 어려움/);
+  run.interview_report.surveys.push({item_id:'survey-unanswered',item_version:'1.0.0',record_id:'survey-unanswered',status:'skipped',presentation_order:5,
+    data:{response_type:'ordinal_6',prompt_snapshot:'처리한 결과를 비교한다.',nonresponse_label_snapshot:'해당 경험 없음'}});
+  const current=await setup({run});
+  run.status='completed';
+  run.report={...clone(run.interview_report),status:'finalized'};
+  run.interview_report.surveys[0].data.selected_label_snapshot='그렇지 않다';
+  const finalized=await setup({run});
+  for(const env of [current,finalized]) {
+    const text=env.roots['report-content'].textContent;
+    assert.match(text,/면접 행동별 분석 결과/);
+    assert.match(text,/같은 회차의 성향 설문 원본.*필요한 정보를 먼저 묻는 편이다.*답변: 매우 그렇다/);
+    assert.match(text,/나의 관점: 그런 편이다.*상상한 타인 관점: 그렇지 않은 편이다/);
+    assert.match(text,/신중히 검토 방향 2단계.*1순위: 다른 사람을 도울 기회/);
+    assert.match(text,/처리한 결과를 비교한다.*답변: 해당 경험 없음/);
+    assert.doesNotMatch(text,/O-B01@|P-B01@|S-B02@|R-UNMAPPED@|submitted|survey-ordinal|원본 버전|위치 6|left_to_right/);
+    assert.doesNotMatch(text,/해석 제한|자기보고는 실제 발생 사실을 인증하지 않습니다/);
+  }
 });
 test('supplemental self-reports show saved answers and frozen final versions without AI attribution',async()=>{
   const run=runWithReport();
@@ -74,29 +84,54 @@ test('supplemental self-reports show saved answers and frozen final versions wit
   assert.doesNotMatch(final.roots['report-content'].textContent,/<script>작업기억 답변/);
   assert.doesNotMatch(final.roots['report-content'].textContent,/spatial-work 저장 원문|repeated-work 저장 원문/);
 });
-test('feedback uses verified evidence and gives clearly labelled practice without a new AI request',async()=>{
+test('feedback explains a missing result and suggests describing a verified measurement or observed change',async()=>{
   const run=runWithReport();
   const env=await setup({run}); const text=env.roots['report-content'].textContent;
-  assert.match(text,/잘 드러난 부분/);assert.match(text,/행동.*배움/);
-  assert.match(text,/보완할 부분/);assert.match(text,/다음 연습 제안/);
-  assert.match(text,/정해진 안내/);
+  assert.match(text,/잘 드러난 부분.*본인이 직접 한 일이 드러납니다.*🙂행동/);
+  assert.match(text,/답변에서 확인되지 않은 부분.*답변에 결과 설명이 없습니다/);
+  assert.match(text,/다음 답변에서 이렇게 보완해 보세요.*전후 건수.*비율.*실제로 확인한 변화/);
+  assert.doesNotMatch(text,/원문과 일치하는 인용이 확인되었습니다|몇 %를 달성했나요/);
   assert.equal(env.calls.filter(c=>c.method==='POST').length,0);
+});
+test('a vague reported result shows the verified phrase before giving writing advice',async()=>{
+  const run=runWithReport();
+  const quote='문제를 해결했습니다.';
+  const original=run.records.find(record=>record.data?.answer_id==='answer-current');
+  const start=Array.from(original.data.text).length+1;
+  original.data.text+=' '+quote;
+  run.interview_report.cards[0].criteria.result={status:'partial',evidence_spans:[{
+    source_id:'answer-current',source_version:'2.0.0',start,end:start+Array.from(quote).length,quote,offset_unit:'unicode_code_point'
+  }]};
+  const env=await setup({run});
+  assert.match(env.roots['report-content'].textContent,/결과 설명이 일부만 드러납니다.*문제를 해결했습니다.*전후 건수/);
 });
 test('unverified or missing answers do not become strengths',async()=>{
   const run=runWithReport();const card=run.interview_report.cards[0];
   card.criteria.action.evidence_spans[0].quote='조작된 문장';
   card.criteria.learning.evidence_spans=[];
   const env=await setup({run});const text=env.roots['report-content'].textContent;
-  assert.match(text,/확인된 인용이 없어 잘 드러난 부분을 제시할 수 없습니다/);
+  assert.match(text,/이 답변에서 강점으로 제시할 근거를 확인하지 못했습니다/);
   assert.doesNotMatch(text,/조작된 문장/);
 });
-test('an answer with every element present still receives a neutral practice exercise',async()=>{
+test('a complete answer restores the three-section comparison and ignores a saved AI follow-up question',async()=>{
   const run=runWithReport();const card=run.interview_report.cards[0];
-  for(const name of criteria){card.criteria[name].status='explicit';card.criteria[name].evidence_spans=[{source_id:'answer-current',source_version:'2.0.0',start:1,end:4,quote:'🙂행동',offset_unit:'unicode_code_point'}];}
+  const quotes=['행사 메뉴를 정해야 했습니다.','저는 운영팀장이었습니다.','지난 행사 방문객 수를 담당자에게 확인했습니다.','판매 기록도 확인했습니다.','저녁 방문객이 많아 식사 메뉴를 추가했습니다.','준비한 재료를 당일 모두 판매했습니다.','판매 자료를 먼저 확인하는 습관을 들였습니다.'];
+  const original=run.records.find(record=>record.data?.answer_id==='answer-current');
+  original.data.text=quotes.join(' ');
+  let start=0;
+  for(const [index,name] of criteria.entries()){
+    const quote=quotes[index];
+    const end=start+Array.from(quote).length;
+    card.criteria[name]={status:'explicit',evidence_spans:[{source_id:'answer-current',source_version:'2.0.0',start,end,quote,offset_unit:'unicode_code_point'}]};
+    start=end+1;
+  }
   card.practice_suggestions=[];
+  card.refinement={criterion:'other_information',question:'지난 행사 방문객 수와 함께 확인한 판매 자료는 최종 메뉴 선정에 어떤 영향을 줬나요?',evidence_span:card.criteria.other_information.evidence_spans[0]};
   const env=await setup({run});const text=env.roots['report-content'].textContent;
-  assert.match(text,/각 항목이 답변에서 확인되었습니다/);
-  assert.match(text,/행동과 결과를 연결해 짧게 다시 말해 보세요/);
+  assert.match(text,/잘 드러난 부분.*결정 전에 누구에게 어떤 정보를 확인했는지 설명했습니다.*지난 행사 방문객 수를 담당자에게 확인했습니다\..*저녁 방문객이 많아 식사 메뉴를 추가했습니다\..*준비한 재료를 당일 모두 판매했습니다\./);
+  assert.match(text,/더 명확하게 다듬을 점.*어떤 정보가 최종 결정에 가장 큰 영향을 줬는지.*다음 연습 제안.*확인한 정보, 결정에 반영한 방법, 결과 순서/);
+  assert.doesNotMatch(text,/최종 메뉴 선정에 어떤 영향을 줬나요|답변에서 확인되지 않은 부분|전후 건수/);
+  assert.equal(env.calls.filter(c=>c.method==='POST').length,0);
 });
 test('Gemini authentication errors are explained without exposing provider details',async()=>{
   const env=await setup({handler:call=>call.method==='POST'?Response.json({error:'gemini_auth_failed'},{status:422}):undefined});
@@ -123,17 +158,14 @@ test('synthesis input limit reports the dedicated setting',async()=>{
   assert.match(env.roots['report-error'].textContent,/입력 한도.*AI_SYNTHESIS_MAX_INPUT_TOKENS/);
   assert.match(env.roots['report-completion'].textContent,/근거 연결 갱신 필요/);
 });
-test('each practice suggestion is visible while shared provenance is shown once',async()=>{
+test('saved practice suggestions do not surface in the baseline criteria comparison',async()=>{
   const run=runWithReport();
   run.interview_report.cards[0].practice_suggestions=[
     {text:'상황을 설명해 보세요.',template_version:'v1',basis_refs:['answer-current@2.0.0']},
     {text:'역할을 설명해 보세요.',template_version:'v1',basis_refs:['answer-current@2.0.0']},
     {text:'결과를 설명해 보세요.',template_version:'v2',basis_refs:['answer-other@1.0.0']}];
   const env=await setup({run});const text=env.roots['report-content'].textContent;
-  assert.match(text,/상황을 설명해 보세요/);assert.match(text,/역할을 설명해 보세요/);assert.match(text,/결과를 설명해 보세요/);
-  assert.equal((text.match(/제안 버전: v1/g)||[]).length,1);
-  assert.equal((text.match(/근거 참조: answer-current@2.0.0/g)||[]).length,1);
-  assert.match(text,/제안 버전: v2/);assert.match(text,/근거 참조: answer-other@1.0.0/);
+  assert.doesNotMatch(text,/상황을 설명해 보세요|역할을 설명해 보세요|결과를 설명해 보세요|제안 버전|근거 참조/);
 });
 test('synthesis preview is read only and AI is explicit with source details and stale handling',async()=>{
   const run=runWithReport();run.flow_version='five-game-v2';completeGameStages(run);run.interview_report.five_games={games:[]};
@@ -155,40 +187,79 @@ test('synthesis preview is read only and AI is explicit with source details and 
   assert.doesNotMatch(stale.roots['report-content'].textContent,/기록된 행동/);
 });
 
-test('grounded synthesis shows game records, an interview criterion and the exact quote',async()=>{
+test('grounded synthesis keeps the exact interview quote without repeating game results or game-only advice',async()=>{
   const run=runWithReport();run.flow_version='five-game-v2';completeGameStages(run);
   run.synthesis_analysis={report:{report_version:'three-source-practice-v3',prompt:{evidence:[{id:'interview:a',text:'요청표를 대조했습니다.'},{id:'game:p',source:'game'}]},
     game_observations:[{evidence_id:'game:p',label:'마법약 만들기',text:'제조 결과 적중 7/10회 · 가능성이 더 높은 색 선택 9/10회'}],
     feedback:{strengths:[{text:'‘어떤 자료를 무엇과 대조해 확인했는지’에 관한 근거로 AI가 선택한 문장입니다.',
-      quote:'요청표를 대조했습니다.',evidence_ids:['interview:a']}],gaps:[],practice_plan:[],clarifying_questions:[]}}};
+      quote:'요청표를 대조했습니다.',evidence_ids:['interview:a']}],gaps:[],practice_plan:[{text:'이전 게임 전용 AI 조언',evidence_ids:['game:p']}],clarifying_questions:[]}}};
   const env=await setup({run});const text=env.roots['report-content'].textContent;
-  assert.match(text,/본게임 수행 기록.*마법약 만들기.*제조 결과 적중 7\/10회.*가능성이 더 높은 색 선택 9\/10회/);
+  assert.doesNotMatch(text,/제조 결과 적중 7\/10회|가능성이 더 높은 색 선택 9\/10회|이전 게임 전용 AI 조언/);
   assert.match(text,/저장된 면접 답변 인용.*요청표를 대조했습니다\./);
   assert.match(text,/어떤 자료를 무엇과 대조해 확인했는지/);
 });
 
-test('game analysis is an explicit separate request after the baseline report',async()=>{
+test('game practice feedback requires no separate AI analysis',async()=>{
   const run=runWithReport();run.flow_version='five-game-v2';completeGameStages(run);run.interview_report.five_games={version:'five-game-report-v1',source_digest:'digest',games:[]};
-  const env=await setup({run,handler:call=>call.path.endsWith('/game-analysis')?Response.json({...run,revision:21}):undefined});
+  const env=await setup({run});
+  assert.doesNotMatch(fs.readFileSync('html/index.html','utf8'),/id="report-game-(?:ai|mock)"/);
   assert.equal(env.calls.filter(c=>c.method==='POST').length,0);
-  await env.click('report-game-ai');
-  const posted=env.calls.find(c=>c.method==='POST');
-  assert.equal(posted.path,'/runs/report-run/game-analysis');assert.equal(posted.body.mode,'live');
-  assert.equal(posted.body.expected_revision,20);assert.ok(posted.body.idempotency_key);
 });
-test('five game report shows each saved game and its separate conditions and results',async()=>{
+test('game records display only four figures and recommend practice at or above half the total questions',async()=>{
   const run=runWithReport();
   run.interview_report.five_games={version:'five-game-report-v1',games:[
     {type:'rsp',status:'completed',conditions:{round_limit:3},totals:{completed_rounds:3,missing_rounds:0},evidence:[{round_index:1,score:10,correct_count:1,incorrect_count:0}]},
-    {type:'card',status:'completed',conditions:{round_limit:3},totals:{completed_rounds:3,missing_rounds:0},evidence:[]},
+    {type:'card',status:'completed',conditions:{round_limit:3},totals:{completed_rounds:3,missing_rounds:0},evidence:[{round_index:1,score:0,correct_count:0,incorrect_count:9}]},
     {type:'day',status:'complete',conditions:{difficulty:'easy',question_limit:10,question_conditions:[{answer_ms:6000,reveal_ms:[3000,3000,3000]}]},totals:{settled:10,missing:0,correct:6,wrong:3,timeout:1,score:45},evidence:[{number:1,outcome:'correct',sets:[[0,1,2],[0,3,4],[0,5,6]],choices:[0,1,2,3,4,5,6],selection:0,answer:0,score_before:0,score_after:10,source_ref:{question_id:'q1',question_version:'v1'}}]},
-    {type:'place',status:'pending',conditions:{difficulty:null,question_limit:10},totals:{settled:0,missing:10,correct:0,wrong:0,timeout:0,score:0},evidence:[]},
-    {type:'bus',status:'pending',conditions:{difficulty:null,question_limit:10},totals:{settled:0,missing:10,correct:0,wrong:0,timeout:0,score:0},evidence:[]}
+    {type:'place',status:'complete',conditions:{question_limit:10},totals:{settled:10,missing:0,correct:5,wrong:3,timeout:2,score:35},evidence:[]},
+    {type:'bus',status:'complete',conditions:{question_limit:10},totals:{settled:10,missing:0,correct:4,wrong:0,timeout:6,score:10},evidence:[]}
   ]};
+  const main=(type, questionLimit, score, correct, wrong, timeout)=>({type,mode:'main',status:'complete',question_limit:questionLimit,
+    summary:{total_questions:questionLimit,score,max_score:questionLimit*10,correct_count:correct,wrong_count:wrong,timeout_count:timeout,average_response_time_ms:30320}});
+  run.aptitude_games={attempts:[main('rotation',10,75,8,1,1),main('rotation',10,25,4,3,1),
+    {...main('rotation',10,0,0,0,10),status:'interrupted'}, {...main('path',1,0,0,1,0),mode:'practice'},
+    main('path',10,70,7,3,0),main('potion',48,130,24,20,4)]};
   const env=await setup({run});const text=env.roots['report-content'].textContent;
-  assert.match(text,/가위바위보/);assert.match(text,/숫자 카드/);assert.match(text,/약속 요일/);assert.match(text,/약속 장소/);assert.match(text,/버스/);
-  assert.match(text,/쉬움/);assert.match(text,/정답 6.*오답 3.*시간 초과 1/);assert.match(text,/45점/);assert.match(text,/q1@v1/);assert.match(text,/미완료/);
-  assert.match(text,/A: 월요일.*화요일.*수요일/);assert.match(text,/선택 월요일.*정답 월요일/);
+  const section=env.roots['report-content'].children.find(node=>node.className==='report-game-results');
+  const cards=section.children[1].children.map(node=>node.textContent);
+  assert.equal(cards.length,8);
+  assert.match(cards[0],/가위바위보점수10점정답1개오답0개시간 초과기록 없음/);
+  assert.doesNotMatch(cards[1],/연습이 필요/);
+  assert.match(cards[2],/약속 요일점수45점정답6개오답3개시간 초과1개/);
+  assert.doesNotMatch(cards[2],/연습이 필요/);
+  assert.match(cards[3],/약속 장소.*연습이 필요합니다/);
+  assert.match(cards[4],/버스 번호.*연습이 필요합니다/);
+  assert.match(cards[5],/도형 회전하기.*25 \/ 100점/);
+  assert.doesNotMatch(cards[5],/연습이 필요|75 \/ 100점/);
+  assert.doesNotMatch(cards[6],/연습이 필요/);
+  assert.match(cards[7],/마법약 만들기.*연습이 필요합니다/);
+  assert.doesNotMatch(text,/제한 시간|q1@v1|월요일.*화요일.*수요일|평균 반응시간/);
+});
+test('already completed games can be read before the interview report exists',async()=>{
+  const run=runWithReport({report:false});run.flow_version='five-game-v2';completeGameStages(run);
+  run.appointment_games.games[0].score=50;
+  run.appointment_games.games[0].questions=Array.from({length:10},(_,index)=>({outcome:index<5?'correct':'wrong'}));
+  const env=await setup({run});
+  assert.match(env.roots['report-content'].textContent,/약속 요일점수50점정답5개오답5개시간 초과0개.*연습이 필요합니다/);
+  assert.equal(env.calls.filter(call=>call.method==='POST').length,0);
+});
+test('a majority of unanswered interview items is reported from saved answers without AI',async()=>{
+  function interview(total, answered, visited=true) {
+    const run=runWithReport({report:false});run.flow_version='five-game-v2';completeGameStages(run);
+    run.questions=Array.from({length:total},(_,index)=>({question_id:`q-${index}`,question_mode:index<3?'baseline':'supplemental',conditioned_on_prior_evidence:false}));
+    run.questions.push({question_id:'adaptive',question_mode:'adaptive_followup',conditioned_on_prior_evidence:true});
+    run.records=visited?run.questions.map((q,index)=>({source_type:'typed_answer',data:{question_id:q.question_id,
+      answer_id:`answer-${index}`,status:index<answered||q.question_mode==='adaptive_followup'?'asked_answered':index===answered?'asked_no_text':'skipped',
+      text:index<answered||q.question_mode==='adaptive_followup'?'저장된 답변':' '}})):[];
+    return run;
+  }
+  for(const [total,answered,visited,expected] of [[7,2,true,5],[7,3,true,4],[7,4,true,0],[6,3,true,0],[7,0,true,7],[7,0,false,0]]){
+    const env=await setup({run:interview(total,answered,visited)});
+    const notice=env.roots['report-content'].children.find(node=>node.className==='report-interview-coverage');
+    if(expected)assert.match(notice?.textContent||'',new RegExp(`면접 ${total}문항 중 ${expected}문항에 답변이 없어요.*평가하기 어려워요`));
+    else assert.equal(notice,undefined);
+    assert.equal(env.calls.filter(call=>call.method==='POST').length,0);
+  }
 });
 function report({runtime='mock',requested='mock',provider='not_called'}={}){
   const criterion=Object.fromEntries(criteria.map(name=>[name,{criterion:name,status:['action','learning'].includes(name)?'explicit':name==='other_information'?'not_asked':'not_mentioned',evidence_spans:name==='action'?[{source_id:'answer-current',source_version:'2.0.0',start:1,end:4,quote:'🙂행동',offset_unit:'unicode_code_point'}]:name==='learning'?[{source_id:'answer-current',source_version:'2.0.0',start:7,end:Array.from(answerText).length,quote:'<script>globalThis.pwned=true</script>',offset_unit:'unicode_code_point'}]:[],limitations:[],missing_reason:name==='other_information'?'criterion_not_asked':null}]));
@@ -303,18 +374,14 @@ test('completion cannot finalize missing surveys, incomplete card game, stale li
   }
 });
 
-test('renders grounded cards, original survey semantics and unmapped game facts while discarding invalid citations',async()=>{
+test('renders grounded cards and unmapped game facts while discarding invalid citations',async()=>{
   const initial=runWithReport();
   initial.interview_report.cards[0].criteria.result={criterion:'result',status:'explicit',evidence_spans:[{source_id:'answer-current',source_version:'2.0.0',start:0,end:3,quote:'조작된 인용',offset_unit:'unicode_code_point'}],limitations:[],missing_reason:null};
   const env=await setup({run:initial});const text=env.roots['report-content'].textContent;
   assert.match(text,/B01/);assert.match(text,/상황.*역할.*다른 정보.*행동.*이유.*결과.*배움/);
   assert.match(text,/🙂행동인용 출처: answer-current@2\.0\.0 · code-point \[1,4\)/);assert.doesNotMatch(text,/조작된 인용/);
-  assert.match(text,/필요한 정보를 먼저 묻는 편이다.*매우 그렇다/);assert.match(text,/나의 관점.*그런 편이다/);assert.match(text,/상상한 타인 관점.*그렇지 않은 편이다/);
-  assert.match(text,/신중히 검토.*-2.*빠르게 실행.*-3.*3/);assert.match(text,/1위.*다른 사람을 도울 기회/);
-  assert.match(text,/제시 후보.*예측 가능한 일정/);assert.match(text,/3개만 순위.*미선택.*싫어함이 아님/);
-  assert.match(text,/S-B02.*비교 제외/);assert.match(text,/R-UNMAPPED.*비교 제외/);
-  assert.match(text,/unmapped.*not_comparable/);assert.match(text,/10점.*정답 1.*오답 0/);
-  assert.match(text,/비교 근거 부족/);assert.match(text,/결과를 수치나 관찰로 덧붙여 보세요.*제안 버전: 1\.0\.0.*근거 참조: answer-current@2\.0\.0/);
+  assert.match(text,/가위바위보점수10점정답1개오답0개시간 초과기록 없음/);
+  assert.match(text,/비교 근거 부족/);assert.doesNotMatch(text,/결과를 수치나 관찰로 덧붙여 보세요/);
   assert.match(text,/<script>globalThis\.pwned=true<\/script>/);
   assert.equal(env.context.pwned,undefined);
   assert.equal(env.roots['report-status'].textContent.includes('AI 미사용 · 저장 근거'),true);

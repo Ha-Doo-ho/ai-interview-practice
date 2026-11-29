@@ -8,6 +8,46 @@
   const criterionOrder = ['situation','role','other_information','action','reasoning','result','learning'];
   const criterionLabels = {situation:'상황',role:'역할',other_information:'다른 정보',action:'행동',reasoning:'이유',result:'결과',learning:'배움'};
   const criterionStatuses = {explicit:'명시됨',partial:'부분적으로 언급됨',not_mentioned:'언급 없음',not_asked:'질문하지 않음',unassessable:'판단할 수 없음'};
+  const criterionStrengths = {
+    situation:'어떤 상황에서 판단이 필요했는지 설명했습니다.',
+    role:'맡은 역할과 책임이 드러납니다.',
+    other_information:'결정 전에 누구에게 어떤 정보를 확인했는지 설명했습니다.',
+    action:'본인이 직접 한 일이 드러납니다.',
+    reasoning:'그 결정을 내린 이유가 드러납니다.',
+    result:'행동 뒤에 확인한 결과를 제시했습니다.',
+    learning:'경험에서 배운 점을 설명했습니다.'
+  };
+  const criterionAdvice = {
+    situation:'언제 어떤 문제나 제약이 있었는지 한 문장으로 적어 보세요.',
+    role:'본인이 맡은 일과 책임 범위를 적어 보세요.',
+    other_information:'누구에게 어떤 자료를 확인했는지 적어 보세요.',
+    action:'본인이 실제로 바꾼 부분이나 실행한 방법을 적어 보세요.',
+    reasoning:'어떤 조건을 우선했고 그 조건이 선택에 어떤 영향을 줬는지 적어 보세요.',
+    result:'실제 기록이 있다면 전후 건수, 걸린 시간 또는 비율을 비교해 보세요. 수치로 남긴 기록이 없다면 실제로 확인한 변화를 설명해 보세요.',
+    learning:'이후 비슷한 일에서 유지하거나 바꿀 방법을 적어 보세요.'
+  };
+  const feedbackFocus = {
+    B01: {
+      order:['other_information','reasoning','result','action'],
+      refine:'확인한 자료가 여러 가지라면 어떤 정보가 최종 결정에 가장 큰 영향을 줬는지 한 문장으로 짚어 보세요.',
+      exercise:'확인한 정보, 결정에 반영한 방법, 결과 순서로 다시 말해 보세요.'
+    },
+    B02: {
+      order:['reasoning','action','result'],
+      refine:'실제로 검토했던 대안 중 하나를 골라, 무엇을 우선해 현재 배분을 선택했는지 짧게 대비해 보세요.',
+      exercise:'제약 하나, 비교한 대안, 배분 기준, 결과 순서로 다시 말해 보세요.'
+    },
+    B03: {
+      order:['other_information','reasoning','action','result'],
+      information:'처음 판단을 다시 검토하게 만든 새 정보를 설명했습니다.',
+      advice:{
+        other_information:'새 공지나 자료로 어떤 조건이 달라졌는지 한 문장으로 적어 보세요.',
+        reasoning:'달라진 조건 때문에 처음 선택을 유지하거나 바꾼 이유를 연결해 적어 보세요.'
+      },
+      refine:'새 정보를 받기 전과 후에 무엇이 달랐는지 한 문장으로 보여 주세요. 결정을 유지했다면 유지한 이유를 짚어 보세요.',
+      exercise:'처음 선택, 새 정보, 선택을 유지하거나 바꾼 이유, 결과 순서로 다시 말해 보세요.'
+    }
+  };
   let api;
 
   const runPath = () => `/runs/${encodeURIComponent(state.scope.run_id)}`;
@@ -95,6 +135,19 @@
     const rounds=type=>(run.rule_games?.games?.[type]?.rounds||[]).filter(r=>r.status==='completed').length;
     return {surveys:surveys.filter(id=>visited.has(id)).length,surveyTotal:surveys.length,answers,total:baseline.length,rsp:rounds('rsp'),card:rounds('card'),appointment:(run.appointment_games?.games||[]).filter(g=>g.status==='complete' && g.questions?.length===10).length,aptitude:['rotation','path','potion'].filter(k=>(run.aptitude_games?.attempts||[]).some(a=>a.type===k&&a.mode==='main'&&a.status==='complete')).length};
   }
+  function renderInterviewCoverage(parent, run) {
+    const questions = (run?.questions || []).filter(question =>
+      ['baseline', 'supplemental'].includes(question.question_mode) && !question.conditioned_on_prior_evidence);
+    const answers = questions.map(question => window.AstraClient.latestAnswer(run, question.question_id)?.data);
+    if (!answers.some(Boolean)) return;
+
+    const answered = answers.filter(answer =>
+      answer?.status === 'asked_answered' && typeof answer.text === 'string' && answer.text.trim()).length;
+    const unanswered = questions.length - answered;
+    if (2 * unanswered <= questions.length) return;
+
+    parent.append(element('p', `면접 ${questions.length}문항 중 ${unanswered}문항에 답변이 없어요. 저장된 답변만으로는 면접을 충분히 평가하기 어려워요.`, 'report-interview-coverage'));
+  }
   function linkageBlocked() { return requestBlocked('mock')||!state.run?.interview_report||Boolean(state.run?.interview_report_stale); }
   function finalizeBlocked() {
     const p=completionProgress();
@@ -126,52 +179,83 @@
     return checked.valid ? checked.quote : null;
   }
 
-  // --- [핵심 수정: 길지 않고 깔끔하게 분석 결과만 출력하는 렌더링 함수] ---
-  function renderCriteria(parent, card) {
-    let hasQuotes = false;
-    const group = element('div', undefined, 'report-criteria-clean');
-
+  function verifiedCriteria(card) {
+    const evidence = new Map();
     for (const key of criterionOrder) {
-      const value = card.criteria?.[key];
-      if (value && (value.status === 'explicit' || value.status === 'partial')) {
-        for (const span of Array.isArray(value.evidence_spans) ? value.evidence_spans : []) {
-          const quote = quoteFor(card, span);
-          if (quote !== null) {
-            hasQuotes = true;
-            group.append(element('blockquote', `[${criterionLabels[key]}] ${quote}`, 'report-quote'));
-            appendLine(group,'인용 출처',`${span.source_id}@${span.source_version} · code-point [${span.start},${span.end})`);
-          }
-        }
+      const criterion = card.criteria?.[key];
+      if (!['explicit','partial'].includes(criterion?.status) || !Array.isArray(criterion.evidence_spans)) continue;
+      const verified = [];
+      for (const span of criterion.evidence_spans) {
+        const quote = quoteFor(card, span);
+        if (quote !== null) verified.push({span,quote});
       }
+      if (verified.length) evidence.set(key, verified);
     }
-    if (hasQuotes) {
-      parent.append(element('h4', '📝 답변 핵심 근거 인용'));
-      parent.append(group);
-    }
+    return evidence;
   }
 
-  function renderPracticeFeedback(parent, card) {
-    const section=element('section',undefined,'report-practice-feedback');
-    section.append(element('p','아래 내용은 저장된 분석 항목과 원문 인용을 바탕으로 제공하는 정해진 안내입니다. 새로운 AI 문장 생성은 사용하지 않습니다.','survey-help'));
-    const criteria=card.criteria||{};
-    const verified=key=>(Array.isArray(criteria[key]?.evidence_spans)?criteria[key].evidence_spans:[]).some(span=>quoteFor(card,span)!==null);
-    const shown=criterionOrder.filter(key=>criteria[key]?.status==='explicit' && verified(key));
-    section.append(element('h4','잘 드러난 부분'));
-    section.append(element('p',shown.length ? `${shown.map(key=>criterionLabels[key]).join(' · ')} 항목에서 답변 원문과 일치하는 인용이 확인되었습니다. 아래 인용을 살펴보세요.` : '확인된 인용이 없어 잘 드러난 부분을 제시할 수 없습니다.'));
-    section.append(element('h4','보완할 부분'));
-    const partial=criterionOrder.filter(key=>criteria[key]?.status==='partial' && verified(key));
-    const unmentioned=criterionOrder.filter(key=>criteria[key]?.status==='not_mentioned');
-    const unknown=criterionOrder.filter(key=>criteria[key]?.status==='unassessable' || !criteria[key] || (['explicit','partial'].includes(criteria[key]?.status) && !verified(key)));
-    if(partial.length)section.append(element('p',`${partial.map(k=>criterionLabels[k]).join(' · ')} 항목은 일부만 확인되어, 실제 경험에 해당한다면 설명을 더해 보세요.`));
-    if(unmentioned.length)section.append(element('p',`${unmentioned.map(k=>criterionLabels[k]).join(' · ')} 항목은 답변에서 명시적으로 확인되지 않았습니다. 실제 경험에 해당할 때만 덧붙여 보세요.`));
-    if(unknown.length)section.append(element('p',`${unknown.map(k=>criterionLabels[k]).join(' · ')} 항목은 현재 자료로 확인할 수 없습니다.`));
-    if(!partial.length&&!unmentioned.length&&!unknown.length)section.append(element('p',shown.length?'요청된 각 항목이 답변에서 확인되었습니다. 이것만으로 답변의 완성도를 판정하지는 않습니다.':'현재 확인 가능한 요청 항목이 없습니다.'));
-    section.append(element('h4','다음 연습 제안'));
-    const suggestions=Array.isArray(card.practice_suggestions)?card.practice_suggestions:[];
-    if(suggestions.length){for(const suggestion of suggestions)if(suggestion.text)section.append(element('p',suggestion.text));}
-    else if(shown.length)section.append(element('p','다음 연습에서는 행동과 결과를 연결해 짧게 다시 말해 보세요.'));
-    else section.append(element('p','실제 경험이 있다면 당시 상황과 본인의 행동을 정리해 보세요.'));
+  function renderCriteria(parent, evidence) {
+    if (!evidence.size) return;
+    const details = element('details', undefined, 'report-criteria-clean');
+    details.append(element('summary', '전체 답변 근거 보기'));
+    for (const [key, verified] of evidence) {
+      for (const {span, quote} of verified) {
+        details.append(element('blockquote', `[${criterionLabels[key]}] ${quote}`, 'report-quote'));
+        appendLine(details,'인용 출처',`${span.source_id}@${span.source_version} · code-point [${span.start},${span.end})`);
+      }
+    }
+    parent.append(details);
+  }
+
+  function renderCriterionComparison(parent, card, evidence) {
+    const section = element('section', undefined, 'report-practice-feedback');
     parent.append(section);
+    if (card.answer_status === 'asked_no_text' || card.answer_status === 'skipped') {
+      section.append(element('p', '저장된 면접 답변이 없습니다.'));
+      return;
+    }
+    const criteria = card.criteria || {};
+    const focus = feedbackFocus[card.behavior_id];
+    const order = [...new Set([...(focus?.order || []), ...criterionOrder])];
+    const shown = order.filter(key => criteria[key]?.status === 'explicit' && evidence.has(key));
+    section.append(element('h4','잘 드러난 부분'));
+    if (!shown.length) section.append(element('p','이 답변에서 강점으로 제시할 근거를 확인하지 못했습니다.'));
+    const usedQuotes = new Set();
+    for (const key of shown) {
+      const excerpt = evidence.get(key).find(({quote}) => !usedQuotes.has(quote));
+      if (!excerpt) continue;
+      const description = key === 'other_information' && focus?.information ? focus.information : criterionStrengths[key];
+      section.append(element('p',description), element('blockquote',excerpt.quote,'report-quote'));
+      usedQuotes.add(excerpt.quote);
+      if (usedQuotes.size === 3) break;
+    }
+
+    const gaps = order.filter(key => criteria[key]?.status === 'not_mentioned' || (criteria[key]?.status === 'partial' && evidence.has(key)));
+    const unknown = order.filter(key => !criteria[key] || criteria[key].status === 'unassessable' || (['explicit','partial'].includes(criteria[key].status) && !evidence.has(key)));
+    if (gaps.length) {
+      section.append(element('h4','답변에서 확인되지 않은 부분'));
+      for (const key of gaps) {
+        const partial = criteria[key].status === 'partial';
+        const label = criterionLabels[key];
+        if (partial) {
+          section.append(element('p',`${label} 설명이 일부만 드러납니다.`));
+          section.append(element('blockquote',evidence.get(key)[0].quote,'report-quote'));
+        } else {
+          section.append(element('p',`답변에 ${label} 설명이 없습니다.`));
+        }
+      }
+      const suggested = gaps.filter(key => key !== 'result').slice(0, 2);
+      if (gaps.includes('result')) suggested.push('result');
+      section.append(element('h4','다음 답변에서 이렇게 보완해 보세요'));
+      for (const key of suggested) {
+        section.append(element('p',focus?.advice?.[key] || criterionAdvice[key]));
+      }
+    }
+    if (unknown.length) section.append(element('p',`${unknown.map(key => criterionLabels[key]).join(' · ')} 항목을 평가할 근거가 없습니다.`));
+    if (shown.length && !gaps.length && !unknown.length && focus) {
+      section.append(element('h4','더 명확하게 다듬을 점'), element('p',focus.refine));
+      section.append(element('h4','다음 연습 제안'), element('p',focus.exercise));
+    }
   }
 
   function renderCards(parent, cards) {
@@ -201,9 +285,9 @@
       appendLine(node, '질문', card.question_text);
       node.append(element('p',criterionOrder.map(key=>`${criterionLabels[key]}: ${criterionStatuses[card.criteria?.[key]?.status] || '확인할 수 없음'}`).join(' · ')));
 
-      // 3. 복잡한 유니코드 디버깅 문구 없이 원문 인용만 깔끔하게 출력
-      renderCriteria(node, card);
-      renderPracticeFeedback(node, card);
+      const evidence = verifiedCriteria(card);
+      renderCriterionComparison(node, card, evidence);
+      renderCriteria(node, evidence);
 
       // 4. 분석 이유 및 비교 결과 (있는 경우만 한 줄로 깔끔하게)
       if (comparison.reason) {
@@ -211,50 +295,134 @@
         appendLine(node, '비교 안내', reasons[comparison.reason] || '현재 기록의 비교 조건을 확인해 주세요.');
       }
 
-      // 5. 추천 연습 가이드 (핵심 피드백만 출력)
-      if (Array.isArray(card.practice_suggestions) && card.practice_suggestions.length) {
-        const refs = new Map();
-        for(const suggestion of card.practice_suggestions){const basis=Array.isArray(suggestion.basis_refs)?suggestion.basis_refs:[];const key=JSON.stringify([suggestion.template_version||null,basis]);if(!refs.has(key))refs.set(key,{version:suggestion.template_version,basis});}
-        for(const ref of refs.values()){if(ref.version)appendLine(node,'제안 버전',ref.version);if(ref.basis.length)appendLine(node,'근거 참조',ref.basis.join(', '));}
-      }
-
       section.append(node);
     }
     parent.append(section);
   }
 
-  function missingLabel(data,status){return data?.missing_reason || status || '기록 없음';}
-  function renderSurveyValue(node,survey) {
-    const data=survey.data||{}, type=data.response_type||data.definition_snapshot?.type;
-    if(data.prompt_snapshot)appendLine(node,'제시 문항',data.prompt_snapshot);
-    if (data.nonresponse_label_snapshot) {appendLine(node,'응답 상태',data.nonresponse_label_snapshot);return;}
-    if(type==='ordinal_6') appendLine(node,'선택',data.selected_label_snapshot?`${data.selected_label_snapshot} · 위치 ${data.selected_position}`:missingLabel(data,survey.status));
-    else if(type==='paired_perspective'){
-      appendLine(node,'나의 관점',data.self?.selected_label_snapshot?`${data.self.selected_label_snapshot} · 위치 ${data.self.selected_position}`:missingLabel(data.self,data.self?.status));
-      appendLine(node,'상상한 타인 관점',data.imagined_others?.selected_label_snapshot?`${data.imagined_others.selected_label_snapshot} · 위치 ${data.imagined_others.selected_position}`:missingLabel(data.imagined_others,data.imagined_others?.status));
-    } else if(type==='bipolar_slider'){
-      const left=data.left_anchor_label||data.left_label_snapshot||'왼쪽 방향', right=data.right_anchor_label||data.right_label_snapshot||'오른쪽 방향';
-      appendLine(node,'방향과 원본 위치',data.final_value===null||data.final_value===undefined?`${left} ↔ ${right} · ${missingLabel(data,survey.status)}`:`${left} ← ${data.final_value} → ${right}`);
-      if(typeof data.min==='number'&&typeof data.max==='number')appendLine(node,'원본 범위',`${data.min} ~ ${data.max}`);
-      appendLine(node,'응답 확인',`상호작용 ${Boolean(data.interaction_occurred)} · 명시 확인 ${Boolean(data.explicit_confirmation)}`);
-    } else if(type==='top_k_rank'){
-      const candidates=new Map((data.candidate_snapshots||[]).map(item=>[item.option_id,item.label]));
-      const ranked=data.ranked_options||data.ranked_selection||[];
-      if(candidates.size)appendLine(node,'제시 후보',[...candidates.values()].join(', '));
-      if(!ranked.length)appendLine(node,'순위',missingLabel(data,survey.status));
-      for(const item of ranked)appendLine(node,`${item.rank}위`,item.label_snapshot||item.label||candidates.get(item.option_id)||item.option_id);
-      if(Number.isInteger(data.requested_k))appendLine(node,'순위 의미',`${data.requested_k}개만 순위로 저장됨 · 미선택 항목은 싫어함이 아님`,'survey-help');
-    } else appendLine(node,'원본 상태',missingLabel(data,survey.status));
+  function describeSurveyAnswer(data, status) {
+    if (data.nonresponse_label_snapshot) return data.nonresponse_label_snapshot;
+    const missing = status === 'timed_out' ? '시간 초과' : status === 'skipped' ? '건너뜀' : '응답 없음';
+    switch (data.response_type || data.definition_snapshot?.type) {
+      case 'ordinal_6':
+        return data.selected_label_snapshot || missing;
+      case 'paired_perspective':
+        return `나의 관점: ${data.self?.selected_label_snapshot || '응답 없음'} · 상상한 타인 관점: ${data.imagined_others?.selected_label_snapshot || '응답 없음'}`;
+      case 'bipolar_slider': {
+        const value = data.final_value;
+        if (!Number.isFinite(value)) return missing;
+        if (value === 0) return '중앙';
+        const anchor = value < 0
+          ? data.left_anchor_label || data.left_label_snapshot || '왼쪽'
+          : data.right_anchor_label || data.right_label_snapshot || '오른쪽';
+        return `${anchor} 방향 ${Math.abs(value)}단계`;
+      }
+      case 'top_k_rank': {
+        const candidates = new Map((data.candidate_snapshots || []).map(item => [item.option_id, item.label]));
+        const ranked = data.ranked_options || data.ranked_selection || [];
+        const selections = ranked.flatMap(item => {
+          const label = item.label_snapshot || item.label || candidates.get(item.option_id);
+          return label ? [`${item.rank}순위: ${label}`] : [];
+        });
+        return selections.join(' · ') || missing;
+      }
+      default:
+        return missing;
+    }
   }
-  function renderSurveys(parent,surveys) {
-    const section=element('section',undefined,'report-evidence-section');section.append(element('h3','같은 회차의 성향 설문 원본','report-section-title'));
-    const ordered=[...(Array.isArray(surveys)?surveys:[])].sort((a,b)=>(a.presentation_order??0)-(b.presentation_order??0));
-    for(const survey of ordered){const node=element('article',undefined,'report-source-card');node.append(element('h4',`${survey.item_id}@${survey.item_version} · ${survey.status}`));appendLine(node,'원본 버전',`${survey.record_id}@${survey.record_version} · source ${survey.source_version}`,'survey-help');renderSurveyValue(node,survey);if(survey.data?.direction)appendLine(node,'방향',survey.data.direction);if(survey.comparison_exclusion||['S-B02','R-UNMAPPED'].includes(survey.item_id))node.append(element('p',`${survey.item_id} · 행동 간 비교 제외`,'survey-help'));section.append(node);}
+
+  function renderSurveys(parent, surveys) {
+    if (!Array.isArray(surveys) || !surveys.length) return;
+    const section = element('section', undefined, 'report-evidence-section');
+    section.append(element('h3', '같은 회차의 성향 설문 원본', 'report-section-title'));
+    const ordered = [...surveys].sort((a,b) => (a.presentation_order ?? 0) - (b.presentation_order ?? 0));
+    for (const survey of ordered) {
+      const data = survey.data || {};
+      const card = element('article', undefined, 'report-source-card');
+      card.append(element('h4', data.prompt_snapshot || '성향 설문 문항'));
+      appendLine(card, '답변', describeSurveyAnswer(data, survey.status));
+      section.append(card);
+    }
     parent.append(section);
   }
-  function renderGames(parent,games) {
-    const section=element('section',undefined,'report-evidence-section');section.append(element('h3','규칙 게임 저장 사실','report-section-title'));
-    for(const game of Array.isArray(games)?games:[]){const node=element('article',undefined,'report-source-card');node.append(element('h4',`${game.game_id}@${game.game_version}`));appendLine(node,'상태 버전',game.state_version);appendLine(node,'행동 매핑',game.mapping_status||'unmapped');appendLine(node,'행동 비교',game.comparison_status||'not_comparable');for(const round of Array.isArray(game.rounds)?game.rounds:[]){const item=element('p',`라운드 ${round.round_index} · ${round.status} · ${round.score}점 · 정답 ${round.correct_count} · 오답 ${round.incorrect_count}`);node.append(item);if((round.quality_flags||[]).length)appendLine(node,'품질 표시',round.quality_flags.join(', '));if((round.event_refs||[]).length)appendLine(node,'이벤트 참조',round.event_refs.join(', '),'survey-help');}for(const limit of Array.isArray(game.limitations)?game.limitations:[])node.append(element('p',limit,'survey-help'));section.append(node);}
+
+  function countQuestionOutcomes(questions) {
+    const totals = {correct:0, wrong:0, timeout:0};
+    for (const question of questions || []) {
+      if (Object.hasOwn(totals, question.outcome)) totals[question.outcome] += 1;
+    }
+    return totals;
+  }
+
+  function sumRuleRounds(rounds) {
+    const completed = (rounds || []).filter(round => round.status === 'completed' || round.status == null);
+    if (!completed.length || completed.some(round =>
+      ![round.score, round.correct_count, round.incorrect_count].every(Number.isInteger))) return null;
+    const totals = {score:0, correct:0, wrong:0};
+    for (const round of completed) {
+      totals.score += round.score;
+      totals.correct += round.correct_count;
+      totals.wrong += round.incorrect_count;
+    }
+    return totals;
+  }
+
+  function renderGameResults(parent, run, report) {
+    const names = {rsp:'가위바위보', card:'숫자 카드', day:'약속 요일', place:'약속 장소', bus:'버스 번호',
+      rotation:'도형 회전하기', path:'길 만들기', potion:'마법약 만들기'};
+    const results = new Map();
+    const add = (type, result) => {
+      if (result && [result.score, result.correct, result.wrong].every(Number.isInteger)) results.set(type, result);
+    };
+    for (const game of report?.five_games?.games || []) {
+      if (!['complete','completed'].includes(game.status)) continue;
+      if (game.type === 'rsp' || game.type === 'card') add(game.type, sumRuleRounds(game.evidence));
+      else add(game.type, {...game.totals, questions:game.conditions?.question_limit});
+    }
+    for (const type of ['rsp','card']) {
+      if (results.has(type)) continue;
+      const legacy = report?.rule_games?.find(game => game.game_id === `rule-${type}`);
+      add(type, sumRuleRounds(run?.rule_games?.games?.[type]?.rounds) || sumRuleRounds(legacy?.rounds));
+    }
+    for (const game of run?.appointment_games?.games || []) {
+      if (game.status !== 'complete' || results.has(game.type)) continue;
+      add(game.type, {score:game.score, questions:game.question_limit ?? game.questions?.length,
+        ...countQuestionOutcomes(game.questions)});
+    }
+    for (const attempt of run?.aptitude_games?.attempts || []) {
+      if (attempt.mode !== 'main' || attempt.status !== 'complete') continue;
+      const counts = countQuestionOutcomes(attempt.questions);
+      const summary = attempt.summary || {};
+      add(attempt.type, {score:summary.score ?? attempt.score, maxScore:summary.max_score ?? attempt.max_score,
+        correct:summary.correct_count ?? counts.correct, wrong:summary.wrong_count ?? counts.wrong,
+        timeout:summary.timeout_count ?? counts.timeout, questions:summary.total_questions ?? attempt.question_limit});
+    }
+    if (!results.size) return;
+
+    const section = element('section',undefined,'report-game-results');
+    section.append(element('h3','게임 수행 기록','report-section-title'));
+    const grid = element('div',undefined,'report-game-grid');
+    for (const [type, name] of Object.entries(names)) {
+      const result = results.get(type);
+      if (!result) continue;
+      const card = element('article',undefined,'report-game-card');
+      card.append(element('h4',name));
+      const metrics = element('dl',undefined,'report-game-metrics');
+      const score = result.maxScore > 0 ? `${result.score} / ${result.maxScore}점` : `${result.score}점`;
+      const timeout = Number.isInteger(result.timeout) ? `${result.timeout}개` : '기록 없음';
+      for (const [label, value] of [['점수',score],['정답',`${result.correct}개`],['오답',`${result.wrong}개`],['시간 초과',timeout]]) {
+        const pair = element('div');
+        pair.append(element('dt',label),element('dd',value));
+        metrics.append(pair);
+      }
+      card.append(metrics);
+      if (Number.isInteger(result.questions) && result.questions > 0 && Number.isInteger(result.timeout)
+          && 2 * (result.wrong + result.timeout) >= result.questions) {
+        card.append(element('p','이 문제에 대한 연습이 필요합니다.','report-game-practice'));
+      }
+      grid.append(card);
+    }
+    section.append(grid);
     parent.append(section);
   }
   function renderLinkage(parent,linkage) {
@@ -301,43 +469,6 @@
     }
     parent.append(section);
   }
-  function renderFiveGames(parent, report) {
-    const section=element('section',undefined,'report-evidence-section');section.append(element('h3','다섯 게임의 저장 결과','report-section-title'));
-    const names={rsp:'가위바위보',card:'숫자 카드',day:'약속 요일',place:'약속 장소',bus:'버스 번호'};
-    const days=['월요일','화요일','수요일','목요일','금요일','토요일','일요일'];
-    const label=(type,value)=>value==null?'기록 없음':type==='day'?(days[value]||String(value)):type==='place'?`장소 ${Number(value)+1}`:type==='bus'?`${value}번`:String(value);
-    for(const game of report.games||[]){
-      const card=element('article',undefined,'report-source-card');card.append(element('h4',names[game.type]||game.type));
-      const totals=game.totals||{}, conditions=game.conditions||{};
-      appendLine(card,'상태',['complete','completed'].includes(game.status)?'완료':game.status==='pending'?'미완료 · 대기':'미완료 · 진행 중');
-      if(['day','place','bus'].includes(game.type)){
-        appendLine(card,'조건',`난이도 ${conditions.difficulty==='easy'?'쉬움':conditions.difficulty==='hard'?'어려움':'미선택'} · ${conditions.question_limit||10}문항`);
-        appendLine(card,'결과',`정답 ${totals.correct??0} · 오답 ${totals.wrong??0} · 시간 초과 ${totals.timeout??0} · ${totals.score??0}점`);
-        for(const item of game.evidence||[]){
-          const detail=element('details');detail.append(element('summary',`${item.number}번 문항 · ${item.outcome||'미완료'}`));
-          for(const [i,values] of (item.sets||[]).entries())appendLine(detail,['A','B','C'][i],(values||[]).map(v=>label(game.type,v)).join(' · '));
-          if(item.choices)appendLine(detail,'보기',item.choices.map(v=>label(game.type,v)).join(' · '));
-          appendLine(detail,'답변',`선택 ${label(game.type,item.selection)} · 정답 ${label(game.type,item.answer)}`);
-          if(item.source_ref)appendLine(detail,'문항 출처',`${item.source_ref.question_id}@${item.source_ref.question_version}`);
-          card.append(detail);
-        }
-        for(const c of conditions.question_conditions||[])if(c?.answer_ms!=null){appendLine(card,'제한 시간',`제시 ${(c.reveal_ms||[]).join(' / ')}ms · 답변 ${c.answer_ms}ms`);break;}
-      }else{
-        appendLine(card,'라운드',`${totals.completed_rounds??0} / ${conditions.round_limit||3} 완료`);
-        for(const item of game.evidence||[])appendLine(card,`${item.round_index}라운드`,`${item.score}점 · 정답 ${item.correct_count} · 오답 ${item.incorrect_count}`);
-      }
-      section.append(card);
-    }
-    parent.append(section);
-  }
-  function renderGameAdvice(parent,report){
-    const result=state.run?.game_analysis, advice=report.game_analysis||result?.report, provenance=report.game_analysis_provenance||result;
-    if(state.run?.game_analysis_stale||!advice||advice.source_digest!==report.five_games?.source_digest||advice.baseline_report_id!==(report.source_report_id||report.report_id))return;
-    const section=element('section',undefined,'report-evidence-section');section.append(element('h3','게임별 다음 연습 제안','report-section-title'));
-    appendLine(section,'실행 구분',provenance?.provider_execution==='provider_completed'?'AI 분석':provenance?.provider_execution==='test_double'?'테스트 대역 · AI 공급자 미사용':'AI 미사용 · 고정 안내');
-    const names={rsp:'가위바위보',card:'숫자 카드',day:'약속 요일',place:'약속 장소',bus:'버스 번호'};
-    for(const game of advice.games||[]){const card=element('article',undefined,'report-source-card');card.append(element('h4',names[game.type]||game.type));for(const item of game.advice||[])card.append(element('p',item.text));section.append(card);}parent.append(section);
-  }
   function renderSupplemental(parent,report) {
     const answers=report.status==='finalized'?(report.supplemental_answers||[]):
       (state.run?.questions||[]).filter(q=>q.question_mode==='supplemental').map(q=>{
@@ -369,22 +500,14 @@
     const gameObservations = result.game_observations;
     const liveLabel = Array.isArray(gameObservations) ? 'AI가 선택한 연습 항목 · 저장 기록에 근거한 설명' : 'AI가 작성한 연습 피드백 · 인용 근거와 함께 확인하세요.';
     section.append(element('p',analysis.provider_execution==='provider_completed'?liveLabel:analysis.provider_execution==='test_double'?'테스트 대역 · 실제 AI 미사용':'AI 미사용 · 종합 근거 저장'));
-    if(Array.isArray(gameObservations)&&gameObservations.length){
-      section.append(element('h4','본게임 수행 기록'));
-      const list=element('ul');
-      for(const observation of gameObservations){
-        if(sources.get(observation.evidence_id)?.source!=='game')continue;
-        list.append(element('li',`${observation.label} · ${observation.text}`));
-      }
-      section.append(list);
-    }
     const labels={strengths:Array.isArray(gameObservations)?'잘한 점과 면접 답변 발췌':'잘한 점',gaps:'보완점과 비교 제한',practice_plan:'개선 계획',clarifying_questions:'추가 확인 질문'};
     for(const [key,label] of Object.entries(labels)){
       section.append(element('h4',label));
-      const items=result.feedback?.[key]||[];
+      const items=(result.feedback?.[key]||[]).filter(item=>
+        item.evidence_ids?.length && item.evidence_ids.every(id=>sources.has(id))
+        && item.evidence_ids.some(id=>sources.get(id).source!=='game'));
       if(!items.length)section.append(element('p','제시된 항목이 없습니다. 낮은 능력을 뜻하지 않습니다.'));
       for(const item of items){
-        if(!item.evidence_ids?.length||item.evidence_ids.some(id=>!sources.has(id)))continue;
         section.append(element('p',item.text));
         if(item.quote){
           section.append(element('p','저장된 면접 답변 인용'),element('blockquote',item.quote,'report-quote'));
@@ -396,13 +519,16 @@
     parent.append(section);
   }
   function renderReport() {
-    const root=$('report-content');root.replaceChildren();if(resultsLocked()){root.append(element('p','전체 8종 본게임을 완료한 뒤 결과를 확인할 수 있습니다. 연습·빠른 연습·중단 기록은 완료로 인정하지 않습니다. 게임 화면에서 남은 본게임을 진행해 주세요.'));return;}const report=state.run?.status==='completed'&&state.run?.report?.status==='finalized'?state.run.report:state.run?.interview_report;if(!report)return;
+    const root=$('report-content');root.replaceChildren();if(resultsLocked()){root.append(element('p','전체 8종 본게임을 완료한 뒤 결과를 확인할 수 있습니다. 연습·빠른 연습·중단 기록은 완료로 인정하지 않습니다. 게임 화면에서 남은 본게임을 진행해 주세요.'));return;}const report=state.run?.status==='completed'&&state.run?.report?.status==='finalized'?state.run.report:state.run?.interview_report;
+    renderInterviewCoverage(root,state.run);
+    renderGameResults(root,state.run,report);
+    if(!report)return;
     const header=element('section',undefined,'report-summary');header.append(element('h3',report.status==='finalized'?'최종 보고서 · 확정됨':'현재 회차 근거 보고서','report-section-title'));appendLine(header,'보고서 ID',`${report.report_id}@${report.report_version}`);appendLine(header,'실행 구분',modeLabel(report));if(report.created_at)appendLine(header,'생성 시각',report.created_at);if(report.finalized_at)appendLine(header,'확정 시각',report.finalized_at);root.append(header);
-    renderCards(root,report.cards);renderSurveys(root,report.surveys);if(report.five_games){renderFiveGames(root,report.five_games);renderGameAdvice(root,report);}else renderGames(root,report.rule_games);
+    renderCards(root,report.cards);
+    renderSurveys(root,report.surveys);
     renderLinkage(root,report.evidence_linkage||state.run?.evidence_linkage);renderFinalFollowups(root,report);
     renderSupplemental(root,report);
     renderSynthesis(root,report);
-    const limits=element('section',undefined,'report-limitations');limits.append(element('h3','해석 제한','report-section-title'));for(const item of Array.isArray(report.limitations)?report.limitations:[])limits.append(element('p',item));limits.append(element('p','게임 점수는 해당 규칙의 저장 결과이며 합격, 성향, B01/B02/B03의 점수가 아닙니다.'));root.append(limits);
   }
   function render() {
     const report=state.run?.interview_report, stale=Boolean(report&&state.run?.interview_report_stale);
@@ -411,8 +537,6 @@
     $('report-refresh').disabled=!state.scope||state.busy||otherWorkLocked();
     $('report-mock').disabled=requestBlocked('mock'); $('report-analyze').disabled=requestBlocked('live');
     const gameAvailable=state.run?.flow_version==='five-game-v2' && Boolean(state.run?.interview_report?.five_games) && !state.run?.interview_report_stale;
-    if($('report-game-mock'))$('report-game-mock').disabled=!gameAvailable||requestBlocked('mock');
-    if($('report-game-ai'))$('report-game-ai').disabled=!gameAvailable||requestBlocked('live');
     if($('report-synthesis-mock'))$('report-synthesis-mock').disabled=!gameAvailable||requestBlocked('mock')||Boolean(state.context?.interviewDrafts);
     if($('report-synthesis-ai'))$('report-synthesis-ai').disabled=!gameAvailable||requestBlocked('live')||Boolean(state.context?.interviewDrafts);
     if($('report-synthesis-prompt'))$('report-synthesis-prompt').disabled=resultsLocked()||!state.scope||!state.loaded||state.busy||Boolean(state.pending)||otherWorkLocked();
@@ -449,12 +573,6 @@
   function request(mode) {
     if(requestBlocked(mode))return;
     state.pending={action:'interview-analysis',body:{expected_revision:state.run.revision,idempotency_key:crypto.randomUUID(),mode}};
-    if(!persist()){state.pending=null;render();return;}
-    return work(allow=>sendPending(allow,false));
-  }
-  function requestGame(mode) {
-    if(requestBlocked(mode)||state.run?.flow_version!=='five-game-v2'||!state.run?.interview_report?.five_games||state.run?.interview_report_stale)return;
-    state.pending={action:'game-analysis',body:{expected_revision:state.run.revision,idempotency_key:crypto.randomUUID(),mode}};
     if(!persist()){state.pending=null;render();return;}
     return work(allow=>sendPending(allow,false));
   }
@@ -507,7 +625,7 @@
     if(!['subscribe','updateRun','invalidateRun','setReportLock'].every(name=>typeof bridge?.[name]==='function')||!['createApi','verifyQuote'].every(name=>typeof window.AstraClient?.[name]==='function')){
       $('report-status').textContent='근거 보고서 화면을 불러오지 못했습니다.';$('report-refresh').disabled=true;$('report-mock').disabled=true;$('report-analyze').disabled=true;notice('화면 파일 일부가 이전 버전이거나 불러오지 못했습니다. Ctrl + F5로 화면을 새로고침해 주세요. 저장된 기록은 유지됩니다.');return;
     }
-    api=window.AstraClient.createApi();$('report-refresh').addEventListener('click',()=>work(loadCurrent));$('report-mock').addEventListener('click',()=>request('mock'));$('report-analyze').addEventListener('click',()=>request('live'));$('report-game-mock')?.addEventListener('click',()=>requestGame('mock'));$('report-game-ai')?.addEventListener('click',()=>requestGame('live'));$('report-retry').addEventListener('click',()=>work(allow=>sendPending(allow,true)));
+    api=window.AstraClient.createApi();$('report-refresh').addEventListener('click',()=>work(loadCurrent));$('report-mock').addEventListener('click',()=>request('mock'));$('report-analyze').addEventListener('click',()=>request('live'));$('report-retry').addEventListener('click',()=>work(allow=>sendPending(allow,true)));
     $('report-linkage')?.addEventListener('click',()=>requestCompletion('evidence-linkage'));$('report-finalize')?.addEventListener('click',()=>requestCompletion('interview-finalize'));$('report-followups')?.addEventListener('click',()=>{if(!state.busy&&!state.pending&&state.run?.status!=='completed')navigateTab('interview');});window.AstraPractice.subscribe(contextChanged);
   });
 })();

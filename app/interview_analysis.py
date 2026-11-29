@@ -24,11 +24,12 @@ from .analysis import (
     compare_evidence,
     validate_quote,
 )
+from .interview_comparison import ANSWER_WRITING_BASIS
 
 
 InterviewAnalysisError = ProviderError
 
-PROMPT_VERSION = "grounded-interview-extraction-v1"
+PROMPT_VERSION = "grounded-interview-extraction-v2"
 SCHEMA_VERSION = "grounded-interview-extraction-schema-v1"
 REPORT_VERSION = "grounded-unified-report-v1"
 PRACTICE_TEMPLATE_VERSION = "rubric-practice-v1"
@@ -55,10 +56,10 @@ _PROVIDER_TRANSPORT: Callable[..., Any] | None = None
 _DEFAULT_LIMITS = {
     "max_input_tokens": 12_000,
     "max_output_tokens": 2_000,
-    "timeout_ms": 30_000,
     "max_retries": 0,
     "max_calls_per_run": 9,
 }
+_DEFAULT_TIMEOUT_MS = {"openai": 30_000, "gemini": 300_000}
 
 _STATUS_LIMITATIONS = {
     "explicit": ["이 표시는 답변 원문에 해당 요소가 명시되었다는 뜻이며 실제 경험의 진실성을 검증하지 않습니다."],
@@ -121,7 +122,7 @@ def _live_config() -> dict[str, Any]:
         "model_id": model_id,
         "max_input_tokens": _positive_int("AI_MAX_INPUT_TOKENS", _DEFAULT_LIMITS["max_input_tokens"]),
         "max_output_tokens": _positive_int("AI_MAX_OUTPUT_TOKENS", _DEFAULT_LIMITS["max_output_tokens"]),
-        "timeout_ms": _positive_int("AI_TIMEOUT_MS", _DEFAULT_LIMITS["timeout_ms"]),
+        "timeout_ms": _positive_int("AI_TIMEOUT_MS", _DEFAULT_TIMEOUT_MS[provider_name]),
         "max_retries": _positive_int("AI_MAX_RETRIES", _DEFAULT_LIMITS["max_retries"], allow_zero=True),
         "max_calls_per_run": _positive_int("AI_MAX_CALLS_PER_RUN", _DEFAULT_LIMITS["max_calls_per_run"]),
         "max_cost_microusd": _positive_int("AI_MAX_COST_MICROUSD"),
@@ -370,6 +371,13 @@ def _model_input(
         "behavior": _behavior(definitions, str(question["behavior_id"])),
         "rubric": {
             **_rubric(),
+            "answer_writing_basis": ANSWER_WRITING_BASIS,
+            "result_detail_rule": (
+                "결과를 묻는 문항에서 무엇이 실제로 달라졌는지 구체적으로 드러나면 explicit이다. "
+                "‘문제를 해결했습니다’ 같은 포괄적인 결과만 있으면 해당 원문을 인용하고 partial로 표시한다. "
+                "전후 건수·시간·비율과 실제로 확인한 변화를 모두 인정하며 백분율은 필수가 아니다. "
+                "답변에 없는 수치를 만들거나 묻지 않은 결과를 평가하지 않는다."
+            ),
             "rubric_id": question.get("rubric_id"),
             "rubric_version": question.get("rubric_version"),
             "mapping_id": mapping.get("mapping_id"),

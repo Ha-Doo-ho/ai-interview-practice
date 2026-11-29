@@ -117,6 +117,8 @@ def test_interview_feedback_checks_criterion_and_current_answer_without_copying_
     feedback=synthesis.render_feedback(output,prompt)
     assert '실제 배치' in feedback['strengths'][0]['text']
     assert '배치 기준' in feedback['gaps'][0]['text']
+    assert '통로 폭' in feedback['gaps'][0]['text']
+    assert '설치 후 결과' not in feedback['gaps'][0]['text']
     output['strengths']=[{**strength,'quote':prompt['interview_comparison']['spatial-work-experience-0']['reference_answer'].split('. ',1)[0]+'.'}]
     with pytest.raises(ProviderError):synthesis.render_feedback(output,prompt)
     output['strengths']=[strength]
@@ -127,6 +129,25 @@ def test_interview_feedback_checks_criterion_and_current_answer_without_copying_
     output['strengths']=[]
     next(e for e in prompt['evidence'] if e['id']=='interview:a1').update(status='skipped',text='')
     with pytest.raises(ProviderError):synthesis.render_feedback(output,prompt)
+
+
+def test_result_feedback_uses_career_guide_and_recommends_only_confirmed_measurements():
+    from app.content import QUESTIONS
+
+    question=next(q for q in QUESTIONS if q['question_id']=='baseline-b03')
+    run={'questions':[question],'records':[{'source_type':'typed_answer','data':{
+        'question_id':'baseline-b03','answer_id':'revised','answer_version':'1',
+        'status':'asked_answered','text':'새 공지를 보고 기존 순서를 바꿨고 문제를 해결했습니다.'}}]}
+    prompt=synthesis.build_prompt(run)
+    assert '면접은 스피드와 결론' in prompt['answer_writing_basis']['source']
+    assert '실제로 확인한 변화' in prompt['instructions']
+    output={s:[] for s in synthesis.SECTIONS}
+    output['gaps']=[{'finding_type':'interview_answer_gap','topic_id':'updating','criterion_id':'result',
+        'evidence_ids':['interview:revised'],'quote':''}]
+    text=synthesis.render_feedback(output,prompt)['gaps'][0]['text']
+    assert '재검토 뒤 확인된 결과' in text
+    assert '전후 건수' in text and '비율' in text and '실제로 확인한 변화' in text
+    assert '95%' not in text
 
 
 def test_finalized_synthesis_v1_uses_its_frozen_digest():

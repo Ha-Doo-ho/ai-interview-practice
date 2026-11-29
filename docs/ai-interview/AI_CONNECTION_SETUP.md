@@ -33,7 +33,7 @@ Remove-Variable interviewApiSecret
 | AI_LIVE_ENABLED / PAID_AI_ENABLED | 실제 호출과 유료 호출을 허용할 때만 true |
 | AI_MAX_INPUT_TOKENS | 요청당 입력 상한. 예시 12000 |
 | AI_MAX_OUTPUT_TOKENS | 요청당 출력 상한. 예시 2000 |
-| AI_TIMEOUT_MS | 요청당 제한 시간. 예시 30000 |
+| AI_TIMEOUT_MS | AI API 호출 한 건의 응답 대기 시간(밀리초). 미설정 시 Gemini는 300000(5분), OpenAI는 30000(30초). 변경 후 서버를 다시 시작합니다. |
 | AI_MAX_RETRIES | 0. 자동 유료 재시도 없음 |
 | AI_MAX_CALLS_PER_RUN | 회차 전체 호출 예약 한도. 예시 9 |
 | AI_MAX_COST_MICROUSD | 회차 전체 비용 예약 상한. 정수 micro-USD |

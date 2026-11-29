@@ -134,13 +134,15 @@ def test_gemini_interview_pipeline_validates_actual_answer_and_guard(monkeypatch
     monkeypatch.setenv('AI_ALLOWED_MODEL_IDS', 'gemini-test')
     run=sample_run(); answer=run['records'][-1]['data']; calls=[]
     def transport(url, payload, **kwargs):
-        calls.append(url)
+        schema = payload["generationConfig"]["responseFormat"]["text"]["schema"]
+        calls.append((url, set(schema["properties"])))
         result=_model_result(answer['text'],run['questions'][0])
         return {'candidates':[{'finishReason':'STOP','content':{'parts':[{'text':json.dumps(result)}]}}]}
     monkeypatch.setattr(analysis,'_PROVIDER_TRANSPORT',transport)
     prepared=analysis.prepare_analysis(run, DEFINITIONS, 'live')
     output=analysis.execute_analysis(prepared)
-    assert calls[0].startswith('https://generativelanguage.googleapis.com/')
+    assert calls[0][0].startswith('https://generativelanguage.googleapis.com/')
+    assert calls[0][1] == {'criteria'}
     assert output['provider_execution']=='test_double'
     monkeypatch.setenv('AI_PROVIDER','openai')
     with pytest.raises(ProviderError,match='provider_model_mismatch'):
@@ -150,6 +152,34 @@ def test_gemini_interview_pipeline_validates_actual_answer_and_guard(monkeypatch
     with pytest.raises(ProviderError,match='configuration_changed'):
         analysis.execute_analysis(prepared)
     assert len(calls)==1
+
+
+def test_gemini_interview_accepts_slow_response_with_default_timeout(monkeypatch):
+    from app import interview_analysis as analysis
+    from app.content import DEFINITIONS
+    from test_live_interview_analysis import sample_run, _configure_live, _model_result
+
+    _configure_live(monkeypatch)
+    monkeypatch.setenv('AI_PROVIDER', 'gemini')
+    monkeypatch.setenv('AI_MODEL_ID', 'gemini-test')
+    monkeypatch.setenv('AI_ALLOWED_MODEL_IDS', 'gemini-test')
+    monkeypatch.delenv('AI_TIMEOUT_MS')
+    run = sample_run()
+    answer_text = run['records'][-1]['data']['text']
+
+    def transport(_url, _payload, *, headers, timeout_ms):
+        if timeout_ms < 65_000:
+            raise TimeoutError()
+        result = _model_result(answer_text, run['questions'][0])
+        return {'candidates': [{'finishReason': 'STOP', 'content': {'parts': [{'text': json.dumps(result)}]}}]}
+
+    monkeypatch.setattr(analysis, '_PROVIDER_TRANSPORT', transport)
+    result = analysis.execute_analysis(analysis.prepare_analysis(run, DEFINITIONS, 'live'))
+    assert result['provider_execution'] == 'test_double'
+
+    monkeypatch.setenv('AI_TIMEOUT_MS', '60000')
+    with pytest.raises(ProviderError, match='^provider_failed$'):
+        analysis.execute_analysis(analysis.prepare_analysis(run, DEFINITIONS, 'live'))
 
 
 def test_gemini_quote_offset_repair_requires_exact_unique_source():

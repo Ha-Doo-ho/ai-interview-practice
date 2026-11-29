@@ -764,9 +764,18 @@ footer {
 #report-status, #report-capability, #report-content { overflow-wrap: anywhere; }
 #report-content { margin-top: 24px; }
 #report-content p { margin: 8px 0; line-height: 1.65; }
-.report-summary, .report-card, .report-source-card, .report-limitations { padding: 20px; margin-bottom: 18px; border: 1px solid #CBD5E1; border-radius: 12px; background: #FFFFFF; }
-.report-summary, .report-limitations { background: #F8FAFC; }
+.report-summary, .report-card, .report-source-card { padding: 20px; margin-bottom: 18px; border: 1px solid #CBD5E1; border-radius: 12px; background: #FFFFFF; }
+.report-summary { background: #F8FAFC; }
 .report-evidence-section { margin-top: 28px; }
+.report-game-results { margin: 24px 0; }
+.report-game-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 12px; }
+.report-game-card { padding: 15px 16px; border: 1px solid #CBD5E1; border-radius: 12px; background: #FFF; }
+.report-game-card h4 { margin: 0 0 12px; }
+.report-game-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.report-game-metrics dt { color: #475569; font-size: .85rem; }
+.report-game-metrics dd { margin: 3px 0 0; color: #0F172A; font-weight: 650; font-variant-numeric: tabular-nums; }
+.report-game-practice { margin: 10px 0 0; color: #854D0E; font-size: .925rem; }
+.report-interview-coverage { margin: 18px 0; padding: 12px 16px; border: 1px solid #BFDBFE; border-radius: 10px; background: #EFF6FF; color: #1E3A5F; }
 .report-card h4, .report-source-card h4 { margin: 16px 0 8px; }
 .report-card h4:first-child, .report-source-card h4:first-child { margin-top: 0; }
 .report-criteria { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 12px; margin: 16px 0; }
